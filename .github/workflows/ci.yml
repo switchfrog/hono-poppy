@@ -1,0 +1,36 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        hono: [4, 5]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - run: npm ci
+      - if: matrix.hono == 5
+        run: npm install --no-save hono@5
+      - run: npm run typecheck
+      - run: npm test
+      - run: |
+          archive=$(npm pack --silent)
+          npm exec --yes --package=publint@0.3.25 -- publint --strict "$archive"
+          npm exec --yes --package=@arethetypeswrong/cli@0.18.6 -- attw "$archive"
+          cd "$(mktemp -d)"
+          npm init -y
+          npm install "hono@${{ matrix.hono }}" "$GITHUB_WORKSPACE/$archive"
+          node -e 'require("node:assert/strict").equal(typeof require("hono-poppy").poppy, "function")'

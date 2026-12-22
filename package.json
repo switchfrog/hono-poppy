@@ -1,0 +1,65 @@
+{
+  "name": "hono-poppy",
+  "version": "0.1.0",
+  "description": "Personal Agent Protocol discovery and OAuth protected resource metadata for Hono",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/switchfrog/hono-poppy.git"
+  },
+  "homepage": "https://github.com/switchfrog/hono-poppy#readme",
+  "bugs": "https://github.com/switchfrog/hono-poppy/issues",
+  "engines": {
+    "node": ">=18.17.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "hono",
+    "middleware",
+    "cloudflare-workers",
+    "poppy",
+    "personal-agent-protocol",
+    "oauth",
+    "rfc9728",
+    "well-known"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      },
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist', {recursive:true, force:true})\"",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.build.json --module commonjs --moduleResolution node --outDir dist/cjs",
+    "postbuild": "node -e \"require('node:fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'}))\"",
+    "prepack": "npm run build",
+    "test": "vitest run --no-fsModuleCache",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "hono": "^4.0.0 || ^5.0.0"
+  },
+  "devDependencies": {
+    "@hono/node-server": "2.1.11",
+    "@types/node": "26.6.12",
+    "esbuild": "0.28.2",
+    "hono": "4.13.23",
+    "miniflare": "5.20261210.1",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
