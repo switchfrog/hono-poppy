@@ -1,113 +1,220 @@
 # hono-poppy
 
-Publish [Poppy 1.0](https://personalagentprotocol.org/docs/1.0/spec) discovery in Hono 4 or 5.
+Hono 4 and 5 middleware for [Personal Agent Protocol (Poppy 1.0)](https://personalagentprotocol.org/docs/1.0/spec) discovery across Cloudflare Workers, Node.js, Bun, and Deno. It serves `/.well-known/poppy.json` and, when OAuth is configured, [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) protected-resource metadata at `/.well-known/oauth-protected-resource`.
+
+Serving a static `poppy.json` from an asset directory breaks in two common places: preview URLs like `*.workers.dev` or `*.pages.dev` end up advertising themselves as `example.com`, and SPA catch-alls return `200 text/html` on `/.well-known/oauth-protected-resource` where agents expect a JSON `404`. `hono-poppy` checks the incoming `Host` header per request, returns a JSON `404` on unlisted preview domains or missing OAuth, and sets `Cache-Control: no-store` on both routes.
+
+## Install
 
 ```sh
 npm install hono-poppy
 ```
 
-Register once on the root app, after CORS and security headers but **before** auth, redirects, `appendTrailingSlash()`, `etag()`, caching or SPA fallbacks:
+## Usage
+
+Register `poppy()` on your root `Hono` app. Put it after global CORS or security headers, and ahead of auth middleware, redirects, `etag()`, or SPA fallbacks:
 
 ```ts
 import { Hono } from "hono";
 import { poppy } from "hono-poppy";
 
 const app = new Hono();
-app.use(poppy({ organization: { name: "Example", domain: "example.com" } }));
+
+app.use(
+  poppy({
+    organization: { name: "Example", domain: "example.com" },
+  }),
+);
 
 export default app;
 ```
 
-### Check locally
+If your app already serves `/.well-known/oauth-protected-resource`, set `manageOAuthRoute: false` so `poppy()` only handles `/.well-known/poppy.json`.
 
-On the current `create-hono` Cloudflare Workers template, add `server: { allowedHosts: ["example.com"] }` inside `defineConfig()` in `vite.config.ts`. Start `npm run dev` (`cf dev`) and send the configured host:
+Both routes answer exact `GET` and `HEAD` requests with no query string. Requests to either path with an unlisted `Host` header, a query string, or another HTTP method return a JSON `404` (`{"statusCode": 404}`) instead of calling `next()`, so they never fall through to an HTML catch-all.
+
+### Testing locally
+
+`hono-poppy` requires a dotted DNS domain and returns `404` for `localhost` or raw IP literals like `127.0.0.1`. Start your dev server and pass your configured `Host` header to `curl`:
 
 ```sh
-curl -i -H 'Host: example.com' http://127.0.0.1:5173/.well-known/poppy.json
-curl -i -H 'Host: example.com' http://127.0.0.1:5173/.well-known/oauth-protected-resource
+curl -H 'Host: example.com' http://127.0.0.1:8787/.well-known/poppy.json
 ```
-
-Expect **200 JSON** with `web: {}` (guest browsing), then **404 JSON** (no issuer). Use the port your server printed: usually 5173 for Vite, 8787 for Wrangler, 3000 for Node. Plain `localhost` is not your configured domain. Deploy over HTTPS and run the [Company validator](https://github.com/personal-agent-protocol/personal-agent-protocol/tree/main/kit/company/validate) with `survey https://example.com` for a read-only check.
-
-**Already serving OAuth metadata?** Set `manageOAuthRoute: false` to leave that path, including its access and cache policy, to your application. Otherwise the middleware claims it even without an issuer: a 200 HTML fallback breaks discovery.
-
-## Options
-
-| `poppy()` option | Type | Default |
-| --- | --- | --- |
-| `organization` | `{ name: string; domain: string; logo_uri?: string }` | Required |
-| `hosts` | `string[]` | `[organization.domain]` |
-| `enabled` | `boolean` | `true` |
-| `manageOAuthRoute` | `boolean` | `true` |
-| `web` | `{ disabled?: boolean; unscoped?: boolean; browser_session_endpoint?: string }` | `{}` |
-| `apis` | `{ type: "openapi" \| "mcp"; url: string; description: string }[]` | Omitted |
-| `oauth` | `issuer` plus optional `disabled`, `scopes_supported`, `scopes`, `scope_hints` (below) | Omitted |
-
-All declarations are public. Use absolute HTTPS URLs without credentials, `:443`, fragments or dot segments. Invalid options throw at registration.
-
-## Hosts and deployment
-
-`hosts` replaces the default with exact DNS names, including non-default ports (`shop.example.com:8443`). Each host gets its own `organization.domain` and OAuth `resource`. Preserve the request URL and matching `Host` or `:authority`; `X-Forwarded-Host` is ignored.
-
-Worker bindings override `process.env`, then options, per key. Pick the example for your runtime:
-
-**Cloudflare CLI** — import `bindings` from `cf/config` and add this inside `worker.env` in `cloudflare.config.ts`:
-
-```ts
-POPPY_HOSTS: bindings.json(["shop.example.com", "shop.example.org"]),
-```
-
-**Wrangler** — in `wrangler.jsonc`:
 
 ```json
 {
-  "vars": { "POPPY_HOSTS": ["shop.example.com", "shop.example.org"] }
+  "protocol_version": "1.0",
+  "organization": { "name": "Example", "domain": "example.com" },
+  "web": {}
 }
 ```
 
-**Node (`@hono/node-server`), Bun or Deno** — use a JSON array string:
+`web: {}` advertises ordinary signed-out web browsing, and `GET /.well-known/oauth-protected-resource` with the same `Host` header returns `404` JSON until you configure `oauth`.
+
+If you use `create-hono`'s Vite-based Cloudflare Workers template (`cf dev`), add `server: { allowedHosts: ["example.com"] }` in `vite.config.ts` so Vite's host check lets the request reach Hono.
+
+## Options
+
+`poppy(options)` validates your configuration at registration and throws a `TypeError` on malformed `https://` URLs, wildcards, or unknown keys:
+
+```ts
+export interface PoppyOptions {
+  organization: {
+    name: string;
+    domain: string;      // DNS hostname without scheme or :443, e.g. "example.com" or "shop.example.com:8443"
+    logo_uri?: string;   // https:// URL
+  };
+  hosts?: readonly string[];    // replaces [organization.domain]; include organization.domain to keep both
+  enabled?: boolean;            // default: true; false returns JSON 404 on both routes
+  manageOAuthRoute?: boolean;   // default: true
+  web?: {
+    disabled?: boolean;                // API-only; requires at least one apis entry
+    unscoped?: boolean;                // browser sign-in grants full account access
+    browser_session_endpoint?: string; // https:// base URL without trailing slash, query, or fragment
+  };
+  apis?: readonly {
+    type: "openapi" | "mcp";
+    url: string;
+    description: string;
+  }[];
+  oauth?: {
+    issuer: string;
+    disabled?: boolean;
+    scopes_supported?: readonly string[]; // emitted in /.well-known/oauth-protected-resource
+    scopes?: Record<string, string>;      // emitted under auth.scopes in /.well-known/poppy.json
+    scope_hints?: Record<string, {        // emitted under auth.scope_hints in /.well-known/poppy.json
+      changes: "none" | "reversible" | "irreversible";
+      personal_data: boolean;
+    }>;
+  };
+}
+```
+
+## Advertising APIs and OAuth
+
+Declare any OpenAPI or MCP endpoints your service exposes for Poppy sessions (whether unauthenticated via `Poppy-Session` or paired with OAuth scopes), along with your OAuth authorization server if you support signed-in agent access:
+
+```ts
+app.use(
+  poppy({
+    organization: {
+      name: "Example",
+      domain: "example.com",
+      logo_uri: "https://example.com/logo.png",
+    },
+    web: {
+      browser_session_endpoint: "https://example.com/join",
+    },
+    apis: [
+      {
+        type: "openapi",
+        url: "https://api.example.com/openapi.json",
+        description: "Catalog and order lookup",
+      },
+      {
+        type: "mcp",
+        url: "https://api.example.com/mcp",
+        description: "Product search",
+      },
+    ],
+    oauth: {
+      issuer: "https://auth.example.com",
+      scopes_supported: ["catalog:search", "poppy:browser-sign-in"],
+      scopes: {
+        "catalog:search": "Search products via MCP",
+        "poppy:browser-sign-in": "Use the website with the permissions you approve",
+      },
+      scope_hints: {
+        "catalog:search": { changes: "none", personal_data: false },
+      },
+    },
+  }),
+);
+```
+
+With `oauth` configured, the two routes return:
+
+```jsonc
+// GET /.well-known/oauth-protected-resource -> 200
+{
+  "resource": "https://example.com",
+  "authorization_servers": ["https://auth.example.com"],
+  "scopes_supported": ["catalog:search", "poppy:browser-sign-in"]
+}
+
+// GET /.well-known/poppy.json -> 200
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "Example",
+    "domain": "example.com",
+    "logo_uri": "https://example.com/logo.png"
+  },
+  "web": {
+    "browser_session_endpoint": "https://example.com/join"
+  },
+  // ...apis, plus:
+  "auth": {
+    "issuer": "https://auth.example.com",
+    "scopes": {
+      "catalog:search": "Search products via MCP",
+      "poppy:browser-sign-in": "Use the website with the permissions you approve"
+    },
+    "scope_hints": {
+      "catalog:search": { "changes": "none", "personal_data": false }
+    }
+  }
+}
+```
+
+Omit `scopes_supported` if you want agents to read supported scopes from your OAuth issuer's own server metadata instead.
+
+In Poppy 1.0, `auth.issuer` also anchors a company's canonical identity across domains. Setting `oauth.disabled: true` keeps `200` issuer discovery active on both endpoints while adding `auth.disabled: true` in `poppy.json` so agents know sign-in is turned off. `poppy()` rejects `scopes_supported` at startup when `oauth.disabled` is `true` or `manageOAuthRoute` is `false`; leave scope fields out when sign-in is disabled.
+
+## Multi-host deployments and runtime bindings
+
+When one deployment serves multiple domains, list all of them in `hosts`. Each response sets `organization.domain` and the OAuth `resource` to whichever host matched. Make sure any upstream proxy preserves the original `Host` header (and HTTP/2 `:authority`), as `X-Forwarded-Host` is ignored and `c.req.url`'s authority must agree with `Host`.
+
+You can override `hosts` and `enabled` at runtime via `POPPY_HOSTS` and `POPPY_ENABLED`. Worker bindings on `c.env` take precedence over `process.env`, which takes precedence over options passed to `poppy()`:
+
+- `POPPY_HOSTS` replaces `hosts` and takes either a native string array binding on Workers or a JSON array string like `'["shop.example.com","shop.example.org"]'`.
+- `POPPY_ENABLED` overrides `enabled` and takes boolean `true`/`false` or the strings `"true"`/`"false"`.
+
+Malformed overrides such as an empty string `""` or a comma-separated host string instead of JSON fail closed and return `404` JSON on both routes.
+
+**Wrangler (`wrangler.jsonc`):**
+
+```jsonc
+{
+  "vars": {
+    "POPPY_HOSTS": ["shop.example.com", "shop.example.org"]
+  }
+}
+```
+
+**Cloudflare CLI (`cloudflare.config.ts`):**
+
+```ts
+// inside worker.env, using bindings from "cf/config"
+POPPY_HOSTS: bindings.json(["shop.example.com", "shop.example.org"]),
+```
+
+**Node.js, Bun, or Deno:**
 
 ```sh
 export POPPY_HOSTS='["shop.example.com","shop.example.org"]'
+
+# or disable discovery on a staging deployment:
+export POPPY_ENABLED=false
 ```
 
-`POPPY_ENABLED=false` or invalid overrides return **404** on managed routes, not a fallback page. Use `true` to enable. Deno needs `--allow-env=POPPY_ENABLED,POPPY_HOSTS`.
+On Deno, grant `--allow-env=POPPY_ENABLED,POPPY_HOSTS` so the middleware can read those variables.
 
-### Routing and caches
+### Cloudflare Workers Static Assets
 
-Use GET or HEAD without a query. Managed responses set `Cache-Control: no-store`; exclude both paths from CDN overrides and prerendering. With [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/binding/), set `"run_worker_first": ["/.well-known/*"]` in Wrangler’s `assets` block. Forward other well-known files to your assets binding.
+If your Worker uses [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/binding/), add `"run_worker_first": ["/.well-known/poppy.json", "/.well-known/oauth-protected-resource"]` to Wrangler's `assets` block so static asset routing doesn't intercept those two paths before Hono runs.
 
-## APIs and OAuth
+## Links
 
-Replace the quick-start registration with your existing interfaces:
-
-```ts
-app.use(poppy({
-  organization: { name: "Example", domain: "example.com" },
-  apis: [{ type: "openapi", url: "https://api.example.com/schema", description: "Catalog" }],
-  web: { browser_session_endpoint: "https://example.com/join" },
-  oauth: {
-    issuer: "https://auth.example.com",
-    scopes_supported: ["orders:read", "poppy:browser-sign-in"],
-    scopes: {
-      "orders:read": "View your orders",
-      "poppy:browser-sign-in": "Use the website with the access you approve",
-    },
-    scope_hints: { "orders:read": { changes: "none", personal_data: true } },
-  },
-}));
-```
-
-- APIs must support `Poppy-Session`. To request API-only access, set `web: { disabled: true }`, omit browser join and provide at least one API.
-- Agents append `/authorize` to the browser join URL. Omit the query and trailing slash. Set `web.unscoped: true` if sign-in gives full account access and say so in the scope description.
-- [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata names the issuer in `authorization_servers`. Your issuer must list every allowed HTTPS origin in `protected_resources`, without trailing slashes.
-- `scopes_supported` lists tokens in managed metadata. Omit it with `manageOAuthRoute: false` or `oauth.disabled: true` (issuer identity without sign-in).
-- `scopes` and `scope_hints` appear in `poppy.json` under `auth`. Describe scopes missing from OpenAPI. Each hint needs `personal_data` and `changes` (`none`, `reversible` or `irreversible`).
-
-## Troubleshooting
-
-- **404:** Check `Host`, port, `POPPY_ENABLED` and every entry in `POPPY_HOSTS`. Unlisted preview and `www` hosts are denied. OAuth-only 404 is expected without an issuer.
-- **HTML or a redirect:** Move `poppy()` ahead of rewrites, login, static assets, locale routing and fallbacks. Check the edge configuration too.
-- **429:** Check WAF, proxy and app rate limits on both paths. A 429 isn't a valid signal that there's no issuer.
-
-[MIT License](LICENSE)
+- [Poppy Company validator](https://github.com/personal-agent-protocol/personal-agent-protocol/tree/main/kit/company/validate)
+- [MIT License](LICENSE)
