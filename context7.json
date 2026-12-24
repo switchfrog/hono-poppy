@@ -1,0 +1,12 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "hono-poppy",
+  "description": "Hono middleware for Personal Agent Protocol (Poppy) discovery at /.well-known/poppy.json and OAuth protected resource metadata (RFC 9728)",
+  "excludeFolders": [".github", "tests", "dist", "node_modules"],
+  "excludeFiles": ["RELEASE.md", "LICENSE", "tsconfig.json", "package-lock.json"],
+  "rules": [
+    "Mount app.use(poppy(options)) before auth, caching and catch-all routes. Use DNS hosts or 127.0.0.1 with an explicit non-default port for local testing.",
+    "Set organization.name and organization.domain. Use exact hosts without schemes or :443; hosts replaces the default allowlist.",
+    "If the app owns /.well-known/oauth-protected-resource, set manageOAuthRoute to false and keep its handler."
+  ]
+}

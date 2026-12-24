@@ -6,7 +6,12 @@
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "poppy-core": ["../../packages/poppy-core/src/index.ts"]
+    }
   },
   "include": ["src", "tests"]
 }

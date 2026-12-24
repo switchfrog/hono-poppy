@@ -11,6 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
         hono: [4, 5]
@@ -21,16 +22,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - run: npm ci
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
       - if: matrix.hono == 5
-        run: npm install --no-save hono@5
+        run: npm install --ignore-scripts --no-save hono@5
       - run: npm run typecheck
       - run: npm test
       - run: |
-          archive=$(npm pack --silent)
-          npm exec --yes --package=publint@0.3.25 -- publint --strict "$archive"
-          npm exec --yes --package=@arethetypeswrong/cli@0.18.6 -- attw "$archive"
+          npm run build
+          archive=$(npm pack --ignore-scripts --silent)
+          npm exec --yes --ignore-scripts --package=publint@0.3.25 -- publint --strict "$archive"
+          npm exec --yes --ignore-scripts --package=@arethetypeswrong/cli@0.18.6 -- attw "$archive"
           cd "$(mktemp -d)"
           npm init -y
-          npm install "hono@${{ matrix.hono }}" "$GITHUB_WORKSPACE/$archive"
+          npm install --ignore-scripts "hono@${{ matrix.hono }}" "$GITHUB_WORKSPACE/$archive"
           node -e 'require("node:assert/strict").equal(typeof require("hono-poppy").poppy, "function")'
