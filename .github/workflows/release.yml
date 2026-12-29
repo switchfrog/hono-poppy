@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: 24
+          node-version: 24.24.0
           package-manager-cache: false
       - run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
       - run: npm ci --ignore-scripts
@@ -38,4 +38,5 @@ jobs:
             v*-*) tag=next ;;
             *) tag=latest ;;
           esac
-          npm publish --ignore-scripts --provenance --access public --tag "$tag"
+          test "$(printf '%s\n' 11.15.0 "$(npm --version)" | sort -V | head -1)" = 11.15.0
+          npm stage publish --ignore-scripts --provenance --access public --tag "$tag"
